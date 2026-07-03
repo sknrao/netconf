@@ -1,0 +1,104 @@
+# GitHub Actions workflow for building and publishing NETCONF 10.0.x O-RAN packages
+# This builds the modified netconf modules with IETF NETCONF 2013-09-29 support
+# and publishes them to GitHub Packages
+
+name: Build and Publish NETCONF Packages
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # Allow manual trigger
+
+env:
+  JAVA_VERSION: '21'
+  MAVEN_OPTS: '-Xmx2g'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    permissions:
+      contents: read
+      packages: write
+    
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK ${{ env.JAVA_VERSION }}
+        uses: actions/setup-java@v4
+        with:
+          java-version: ${{ env.JAVA_VERSION }}
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Build NETCONF modules
+        run: |
+          mvn clean install -DskipTests \
+            -pl artifacts,bnd-parent,parent,model/rfc6241,plugins/netconf-client-mdsal \
+            -am
+
+      - name: Run tests (optional)
+        if: github.event_name == 'pull_request'
+        run: |
+          mvn test \
+            -pl model/rfc6241,plugins/netconf-client-mdsal
+        continue-on-error: true
+
+      - name: Configure Maven for GitHub Packages
+        if: github.event_name != 'pull_request'
+        run: |
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml << 'EOF'
+          <settings>
+            <servers>
+              <server>
+                <id>github</id>
+                <username>${{ github.actor }}</username>
+                <password>${{ secrets.GITHUB_TOKEN }}</password>
+              </server>
+            </servers>
+          </settings>
+          EOF
+
+      - name: Publish to GitHub Packages
+        if: github.event_name != 'pull_request'
+        run: |
+          # Deploy artifacts module (BOM)
+          mvn deploy -DskipTests \
+            -pl artifacts \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
+          
+          # Deploy bnd-parent
+          mvn deploy -DskipTests \
+            -pl bnd-parent \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
+          
+          # Deploy parent
+          mvn deploy -DskipTests \
+            -pl parent \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
+          
+          # Deploy rfc6241 model
+          mvn deploy -DskipTests \
+            -pl model/rfc6241 \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
+          
+          # Deploy netconf-client-mdsal
+          mvn deploy -DskipTests \
+            -pl plugins/netconf-client-mdsal \
+            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: netconf-jars
+          path: |
+            model/rfc6241/target/*.jar
+            plugins/netconf-client-mdsal/target/*.jar
+          retention-days: 7
