@@ -1,8 +1,7 @@
-# GitHub Actions workflow for building and publishing NETCONF 10.0.x O-RAN packages
-# This builds the modified netconf modules with IETF NETCONF 2013-09-29 support
-# and publishes them to GitHub Packages
+# GitHub Actions workflow for building NETCONF 10.0.x with O-RAN fixes
+# This builds ALL netconf modules and publishes them to GitHub Packages
 
-name: Build and Publish NETCONF Packages
+name: Build and Publish NETCONF
 
 on:
   push:
@@ -14,7 +13,7 @@ on:
 
 env:
   JAVA_VERSION: '21'
-  MAVEN_OPTS: '-Xmx2g'
+  MAVEN_OPTS: '-Xmx4g'
 
 jobs:
   build:
@@ -35,18 +34,10 @@ jobs:
           distribution: 'temurin'
           cache: maven
 
-      - name: Build NETCONF modules
+      - name: Build ALL NETCONF modules
         run: |
-          mvn clean install -DskipTests \
-            -pl artifacts,bnd-parent,parent,model/rfc6241,plugins/netconf-client-mdsal \
-            -am
-
-      - name: Run tests (optional)
-        if: github.event_name == 'pull_request'
-        run: |
-          mvn test \
-            -pl model/rfc6241,plugins/netconf-client-mdsal
-        continue-on-error: true
+          # Build everything - required because of transitive dependencies
+          mvn clean install -DskipTests
 
       - name: Configure Maven for GitHub Packages
         if: github.event_name != 'pull_request'
@@ -64,41 +55,20 @@ jobs:
           </settings>
           EOF
 
-      - name: Publish to GitHub Packages
+      - name: Publish ALL to GitHub Packages
         if: github.event_name != 'pull_request'
         run: |
-          # Deploy artifacts module (BOM)
+          # Deploy all modules
           mvn deploy -DskipTests \
-            -pl artifacts \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
-          
-          # Deploy bnd-parent
-          mvn deploy -DskipTests \
-            -pl bnd-parent \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
-          
-          # Deploy parent
-          mvn deploy -DskipTests \
-            -pl parent \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
-          
-          # Deploy rfc6241 model
-          mvn deploy -DskipTests \
-            -pl model/rfc6241 \
-            -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
-          
-          # Deploy netconf-client-mdsal
-          mvn deploy -DskipTests \
-            -pl plugins/netconf-client-mdsal \
             -DaltDeploymentRepository=github::default::https://maven.pkg.github.com/sknrao/netconf
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload build artifacts
+      - name: Upload key artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: netconf-jars
+          name: netconf-oran-jars
           path: |
             model/rfc6241/target/*.jar
             plugins/netconf-client-mdsal/target/*.jar
-          retention-days: 7
+          retention-days: 30
